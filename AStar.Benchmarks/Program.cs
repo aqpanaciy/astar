@@ -11,6 +11,12 @@ using Perpetuum.Services.PathFind;
 using ServerFinder = Perpetuum.PathFinders.AStarFinderReusable;
 using ServerHeuristic = Perpetuum.PathFinders.Heuristic;
 
+if (args is ["--worker-memory"])
+{
+    WorkerMemory.Report();
+    return 0;
+}
+
 if (args is ["--export-maps", var directory])
 {
     Directory.CreateDirectory(directory);

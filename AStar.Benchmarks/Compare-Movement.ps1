@@ -2,7 +2,8 @@
 param(
     [string]$Report = "$PSScriptRoot/BenchmarkDotNet.Artifacts/movement/results/MovementBenchmarks-report-full.json",
     [string]$Trx = "$PSScriptRoot/../TestResults/baseline.trx",
-    [switch]$OriginalAndCompatibilityOnly
+    [switch]$OriginalAndCompatibilityOnly,
+    [switch]$IncludeServer
 )
 
 Set-StrictMode -Version Latest
@@ -22,11 +23,13 @@ foreach ($hit in [regex]::Matches($tests.DocumentElement.InnerText, $pattern)) {
     $checks.Add("$($hit.Groups[1].Value)/$method", $hit.Groups)
 }
 if ($checks.Count -ne 84) { throw "Expected 84 scenario checks in $Trx" }
-if ($OriginalAndCompatibilityOnly) {
+if ($OriginalAndCompatibilityOnly -or $IncludeServer) {
+    if ($OriginalAndCompatibilityOnly -and $IncludeServer) { throw "Choose one report subset." }
+    $methods = if ($IncludeServer) { 'Original','Compatibility','Server' } else { 'Original','Compatibility' }
     foreach ($key in @($checks.Keys)) {
-        if ($key -notmatch '/(Original|Compatibility)$') { $checks.Remove($key) }
+        if (($key -split '/')[1] -notin $methods) { $checks.Remove($key) }
     }
-    if ($checks.Count -ne 28) { throw "Expected 14 pairs in $Trx" }
+    if ($checks.Count -ne 14 * $methods.Count) { throw "Expected 14 cases per selected method in $Trx" }
 }
 
 $data = Get-Content -LiteralPath $Report -Raw | ConvertFrom-Json

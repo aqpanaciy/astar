@@ -1,6 +1,8 @@
 # Perpetuum A*
 
 This repository compares three reusable pathfinders for the Perpetuum grid.
+See the [server recommendation](#server-recommendation), [build and test](#build-and-test),
+[visualizer](#run-the-visualizer) and [local terrain](#local-perpetuum-terrain) instructions.
 
 | Benchmark method | Implementation | Result | Supported estimates |
 | --- | --- | --- | --- |
@@ -24,6 +26,95 @@ route takes as many diagonal steps as possible at cost 14, then straight
 steps at cost 10. Obstacles can only increase the cost. The estimate uses
 the same units as G and enters the priority directly, without rescaling.
 
+## Server recommendation
+
+**Keep the current server finder for NPC homing until a worker replay
+confirms the latency and memory budget.** Choose `AStarFinderOptimal`
+with Octile for callers that require minimum cost. Keep Original as the
+regression baseline. The server and Original sometimes return more expensive
+routes, even when both endpoints are reachable.
+
+For a server trial, use one Optimal instance per worker and call
+`FindPathDetailed` with `MovementRules.AllowOrigin`. Preserve the unit's
+passability callback and the existing diagonal and blocked-start rules.
+The [homing caller](https://github.com/aqpanaciy/perpetuum-opp-server-v2/blob/1fe0879c2d00f5d557de3e31a015c49bcf3331c3/src/Perpetuum/Zones/NpcSystem/AI/HomingAI.cs)
+expects a `Point[]`. The terrain benchmark measures the copy explicitly.
+Keep cancellation distinct from an exhausted search when integrating the
+worker's fallback. No server code or fallback behavior was changed here.
+
+### Measurements behind the decision
+
+The search implementations are from `b8454c3`, with Server pinned to
+`1fe0879`. The final comparison used BenchmarkDotNet 0.15.8, .NET 8.0.34
+x64, SDK 11.0.101, Windows 11 and an Intel Xeon E5-1650 at 3.20 GHz.
+Times below are medians in microseconds. The P95 in the exported reports
+describes iteration averages. These samples do not predict live queue latency.
+
+On the 14 synthetic maps all three agreed on reachability. Server and
+Original exceeded the minimum on 8 of 12 reachable maps. Optimal matched
+the minimum on all 12. The following cases show why the map matters.
+
+| Synthetic map | Server µs | Original µs | Optimal µs | Server / Optimal cost | Server / Optimal bytes per call |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Short-Empty | 9.36 | 6.71 | 5.32 | 336 / 336 | 7,072 / 224 |
+| Long-Wall | 5,632.92 | 4,127.79 | 4,914.78 | 3,806 / 3,400 | 4,834,224 / 2,432 |
+| Long-Maze | 8,876.81 | 6,373.59 | 7,037.95 | 10,812 / 10,800 | 8,119,776 / 8,032 |
+| Long-Random45 | 126.86 | 95.07 | 1,932.83 | 3,348 / 3,226 | 86,640 / 2,104 |
+
+On Long-Random45 (seed 42), Server expanded 433 cells and Optimal expanded
+8,288. Manhattan overestimates diagonal movement. It can reach the goal
+quickly while missing cheaper paths. The extra work on this map outweighs
+Optimal's reduction in allocations.
+
+### Perpetuum terrain results
+
+The [six local routes](#local-perpetuum-terrain) include two short NPC
+trips, two detours and two isolated starts. The last two columns compare
+the calls returning `Point[]`. All times are in microseconds.
+
+| Route | Server | Original | Optimal | OptimalPoints | Server / OptimalPoints cost | Server / OptimalPoints bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0000 NPC | 8.26 | 6.13 | 20.15 | 20.63 | 264 / 256 | 6,632 / 384 |
+| 0022 NPC | 10.72 | 7.50 | 23.58 | 23.50 | 320 / 320 | 8,536 / 448 |
+| 0000 detour | 4,142.43 | 3,087.70 | 4,599.55 | 4,666.60 | 2,592 / 2,460 | 3,535,520 / 3,456 |
+| 0022 detour | 1,781.59 | 1,347.04 | 1,896.18 | 1,896.17 | 2,316 / 2,166 | 1,603,016 / 3,184 |
+| 0000 unreachable | 7.19 | 5.57 | 4.37 | 4.27 | No path | 6,768 / 0 |
+| 0022 unreachable | 7.63 | 6.15 | 4.50 | 4.56 | No path | 7,200 / 0 |
+
+OptimalPoints took 2.2–2.5 times as long as Server on the two short trips
+and 6–13% longer on the detours. It matched Dijkstra on all six routes.
+The extra array doubled Optimal's result allocation on successful trips.
+Small timing differences between the two Optimal variants are within run
+variability. The unreachable starts have only 35 and 43 reachable cells.
+Their quick failures do not represent a search across an entire island.
+
+### Worker memory
+
+The constructor test measured 16,777,328 managed bytes for Server,
+16,785,360 for Original and 33,562,608 for Optimal. The extra cost array
+adds 16 MiB per Optimal worker. The following values estimate retained
+managed memory in MiB after one Long-Maze request per instance.
+
+| Live finders | Server | Original | Optimal |
+| ---: | ---: | ---: | ---: |
+| 1 | 16.02 | 16.02 | 32.06 |
+| 4 | 64.10 | 64.06 | 128.24 |
+| 5 | 80.12 | 80.08 | 160.31 |
+| 8 | 128.20 | 128.12 | 256.49 |
+
+`--worker-memory` runs searches with `Parallel.For` and keeps all finders
+alive across a full GC. The heap delta includes retained queue capacity
+and runtime noise. Peak memory, queued requests, live result arrays and
+world data need a separate budget. With no positive `ConcurrentPathFinds`
+override, the [worker service](https://github.com/aqpanaciy/perpetuum-opp-server-v2/blob/1fe0879c2d00f5d557de3e31a015c49bcf3331c3/src/Perpetuum/Services/PathFind/PathFindService.cs)
+uses `max(1, ProcessorCount / 2 - 1)` with integer division. Twelve visible
+logical processors therefore give five workers.
+
+Before switching, replay a representative request mix with real unit
+walkability, cancellations and fallback searches. Compare end-to-end P95,
+queue depth, throughput, GC pauses and peak memory at the configured worker
+count. Retain the current finder if the added cost exceeds the service budget.
+
 ## Server snapshot
 
 [AStar.Server](AStar.Server) contains the four unmodified files used by the
@@ -34,7 +125,7 @@ request types and search code. CI checks the Git blob IDs of all four
 files without fetching the server repository.
 
 The server accepts (0, 0). The local implementations reserve it by default.
-Optimal can enable it per request. All 14 benchmark maps block that cell.
+Optimal can enable it per request. All 14 synthetic benchmark maps block that cell.
 Server nodes are reference types
 allocated for each passable neighbor before the visited check. The local
 finders use value types. All three reuse queue capacity between searches.
@@ -43,11 +134,13 @@ The local finders clear theirs on exit.
 
 ## Build and test
 
-Use the .NET 10 SDK to build the `.slnx` solution and the .NET 8 runtime to
-run the projects. Run these commands from the repository root.
+Use the .NET 10 SDK (CI) or .NET 11 SDK and the .NET 8 runtime to run the
+projects. Run these commands from the repository root. The test suite
+uses synthetic inputs and needs no server checkout or game data.
 
 ```sh
-dotnet build AStar.slnx -c Release
+dotnet restore AStar.slnx
+dotnet build AStar.slnx -c Release --no-restore
 dotnet test AStar.slnx -c Release --no-build --logger "trx;LogFileName=baseline.trx" --results-directory TestResults
 ```
 
@@ -175,6 +268,27 @@ heuristics, including all 1,673 unreachable goals. The tests
 also check route validity, boundaries, cancellation, recovery after callback
 exceptions, and reuse after the search stamp wraps. Timing and allocation
 samples in the TRX report are diagnostic only.
+
+## Reproduce the final comparison
+
+After running the tests above, use PowerShell from the repository root.
+The first command in the benchmark directory samples the memory of
+independent workers. The other commands compare all three finders on
+14 synthetic maps and join the 42 measurements with the test diagnostics.
+The filter selects the exact Server method and excludes ServerRules.
+
+```powershell
+Set-Location AStar.Benchmarks
+dotnet run -c Release --no-build -- --worker-memory
+dotnet run -c Release --no-build -- --movement --filter '*Original*' '*Compatibility*' '*MovementBenchmarks.Server(*' --artifacts BenchmarkDotNet.Artifacts/final
+./Compare-Movement.ps1 -IncludeServer -Report BenchmarkDotNet.Artifacts/final/results/MovementBenchmarks-report-full.json | Export-Csv BenchmarkDotNet.Artifacts/final/comparison.csv
+Set-Location ..
+```
+
+Server and Original use Manhattan. Compatibility calls `FindPathDetailed`
+with Octile and returns a `GridPoint[]` on success. Run the separate
+[terrain suite](#local-perpetuum-terrain) to include the server callback
+format. The remaining suites below reproduce earlier experiments.
 
 ## Reproduce the performance baseline
 
@@ -358,10 +472,15 @@ dotnet run -c Release -- --terrain --filter '*' --artifacts BenchmarkDotNet.Arti
 Set-Location ..
 ```
 
-The local suite compares Original Manhattan and detailed Optimal Octile.
+The local suite measures four calls per route. Server and Original use
+Manhattan. Optimal uses Octile with compatibility rules. OptimalPoints
+uses Octile with `MovementRules.AllowOrigin` and copies the result to
+`System.Drawing.Point[]` inside the timed call. It uses a cached passability
+delegate. Server reuses a prebuilt request.
 [TerrainBenchmarks.cs](AStar.Benchmarks/TerrainBenchmarks.cs) pins the two
-mask fingerprints and checks reachability and independent Dijkstra costs
-before timing. Each unreachable case starts in an isolated component and
+mask fingerprints and checks endpoints, legal steps, reachability and costs
+before timing. The expected costs come from the preserved Manhattan search
+and an independent Dijkstra run. Each unreachable case starts in an isolated component and
 targets an open cell. NPC cases are representative short trips.
 
 | Map | Case | Start | Goal | Minimum cost |
