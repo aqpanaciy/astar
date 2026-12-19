@@ -99,5 +99,26 @@ public sealed class ScenarioTests(ITestOutputHelper output)
         probes = 0;
         var octile = candidate.FindPath(1, 1, grid.End.X, grid.End.Y, Passable, token);
         Record("OptimalOctile", grid.Validate(octile?.Select(p => (p.Item1, p.Item2)).ToArray()));
+
+        foreach (var (method, rules) in new[]
+        {
+            ("Compatibility", MovementRules.Compatibility),
+            ("ServerRules", MovementRules.AllowOrigin),
+            ("NoCornerCutting", MovementRules.NoCornerCutting)
+        })
+        {
+            var oracle = new MovementOracle(grid.Open, rules);
+            int? minimum = oracle.Minimum((1, 1), grid.End);
+            probes = 0;
+            var result = candidate.FindPathDetailed(1, 1, grid.End.X, grid.End.Y, Passable, rules,
+                cancellationToken: token);
+            oracle.CheckRoute((1, 1), grid.End, minimum, result);
+            if (rules != MovementRules.NoCornerCutting)
+            {
+                Assert.Equal(optimal, minimum);
+                Assert.Equal(octile, result.Path);
+            }
+            output.WriteLine($"Movement {name} {method} cost={result.Cost} minimum={minimum} probes={probes}");
+        }
     }
 }

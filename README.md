@@ -33,8 +33,9 @@ The standalone .NET 8 project preserves the namespaces, heuristic functions,
 request types and search code. CI checks the Git blob IDs of all four
 files without fetching the server repository.
 
-The server accepts (0, 0), while the two local implementations reserve it.
-All comparison maps block that cell. Server nodes are reference types
+The server accepts (0, 0). The local implementations reserve it by default.
+Optimal can enable it per request. All 14 benchmark maps block that cell.
+Server nodes are reference types
 allocated for each passable neighbor before the visited check. The local
 finders use value types. All three reuse queue capacity between searches.
 The server clears its queue at the start of the next nontrivial search.
@@ -76,6 +77,8 @@ if (path is not null)
         Console.WriteLine($"({point.Item1}, {point.Item2})");
 ```
 
+The existing `FindPath` overloads keep these rules.
+
 - The grid is 2048 × 2048. Each coordinate ranges from 0 to 2047, with
   `(0, 0)` reserved.
 - Axial moves cost 10 and diagonal moves cost 14. A diagonal move can pass
@@ -86,13 +89,58 @@ if (path is not null)
 - Invalid coordinates, a blocked or unreachable destination, and cancellation
   during the search return `null`.
 - Reuse a finder for sequential searches. Concurrent searches need separate
-  instances because the queue and parent array are mutable.
+  instances because the queue and parent array are mutable. A callback must
+  never start another search on the same instance.
 - Keep passability stable throughout each search. The optional discovery
   callback fires once per newly discovered cell, excluding the start.
 - Both finders retain a 16 MiB parent array and reuse queue capacity.
   The optimal finder retains an additional 16 MiB array for best costs.
   The search stamp determines which costs are valid, so resetting the
   stamp only requires clearing the parent array.
+
+## Choose movement rules and inspect the outcome
+
+`AStarFinderOptimal.FindPathDetailed` takes options per call. The default
+is `MovementRules.Compatibility` with `PathEstimate.Octile`. The available
+estimates are Octile, Chebyshev and None. Each uses the same movement rules.
+
+```csharp
+var result = finder.FindPathDetailed(
+    0, 0, 2, 2,
+    (x, y) => x <= 2 && y <= 2 && (x, y) != (1, 0),
+    rules: MovementRules.AllowOrigin | MovementRules.NoCornerCutting,
+    cancellationToken: CancellationToken.None);
+
+if (result.Status == PathStatus.Found)
+    Console.WriteLine($"Cost {result.Cost}"); // 34
+```
+
+| Flag | Effect |
+| --- | --- |
+| `Compatibility` (0) | Match the original movement rules. Optimal can return a cheaper route. |
+| `AllowOrigin` | Allow (0, 0) as an endpoint, neighbor or side cell, subject to passability. Used alone, this matches server movement rules. |
+| `RequireOpenStart` | A blocked start yields NoPath. By default a search can leave a blocked start. |
+| `NoCornerCutting` | A diagonal requires both adjacent orthogonal cells to be valid and open. One blocked side forces a detour. Two blocked sides can disconnect the goal. |
+
+Combine flags with `|`. A reserved origin never reaches the passability
+callback. Strict diagonal checks may query side cells more than once.
+
+| Status | Meaning |
+| --- | --- |
+| `Found` | Path includes both endpoints and Cost is the sum of step costs. Equal open endpoints return an empty array and zero. |
+| `InvalidInput` | Out-of-range or reserved endpoint, null callback, unknown flag or unsupported estimate. |
+| `Cancelled` | Cancellation observed before or during a valid search. |
+| `NoPath` | Blocked goal (including an equal blocked start), disallowed blocked start or exhausted search. |
+
+All non-success results have null Path and Cost. Invalid input takes precedence
+over cancellation. A pre-cancelled valid request skips the map callback, even
+for equal endpoints. Legacy calls still return an empty array for equal open
+endpoints with a pre-cancelled token. Exceptions from callbacks propagate.
+
+The movement tests enumerate all 512 obstacle layouts on a 3 × 3 grid,
+seven endpoint pairs, eight flag combinations and three estimates. They
+check cost and route legality against Dijkstra and compare reachability
+with the baseline and server for their respective rules.
 
 ## Regression results
 
@@ -206,6 +254,25 @@ joins the full JSON report with test diagnostics for the same revision.
 An expansion means the search enumerated a cell's neighbors. The count
 excludes the goal and stale queue entries. Unreachable goals have blank
 cost fields. Excess cost is the route cost minus the reference minimum.
+
+## Compare movement rules
+
+After running the tests, use PowerShell from the repository root.
+
+```powershell
+Set-Location AStar.Benchmarks
+dotnet run -c Release -- --movement --filter '*' --artifacts BenchmarkDotNet.Artifacts/movement
+./Compare-Movement.ps1 | Export-Csv BenchmarkDotNet.Artifacts/movement/comparison.csv
+Set-Location ..
+```
+
+The 84 cases cover Original and Server with Manhattan, the existing
+Optimal Octile overload, and three detailed Octile calls. Compatibility
+is the reference for timing ratios. ServerRules enables AllowOrigin.
+NoCornerCutting may change reachability and minimum cost. Check the Status
+and Minimum columns before comparing times across movement rules. The
+14 maps use open starts and exclude the origin, so the small-grid tests
+cover the differences at those cells.
 
 ## Run the visualizer
 

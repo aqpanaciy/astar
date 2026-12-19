@@ -27,6 +27,7 @@ var suite = args switch
 {
     ["--compare", ..] => typeof(ComparisonBenchmarks),
     ["--octile", ..] => typeof(OctileBenchmarks),
+    ["--movement", ..] => typeof(MovementBenchmarks),
     _ => typeof(PathBenchmarks)
 };
 var config = ManualConfig.Create(DefaultConfig.Instance)
@@ -131,7 +132,7 @@ public abstract class SearchSetup
     private bool Open(int x, int y) =>
         x >= 1 && x <= end && y >= 1 && y <= end && rows[y - 1][x - 1] == '.';
 
-    private void PrepareMap()
+    protected void PrepareMap()
     {
         rows = Map.Rows();
         end = Map.Size;
