@@ -37,8 +37,22 @@ public sealed class ScenarioTests(ITestOutputHelper output)
             Assert.Equal(optimal, grid.MinimumCost());
 
         var original = new AStarFinderReusable();
-        var cost = grid.Validate(new BaselineAdapter(original).Search(grid, Heuristic.Manhattan));
-        output.WriteLine($"{name} seed={scenario.Seed} optimal={optimal} baseline={cost}");
+        var server = new ServerAdapter();
+        int accepted = 0;
+        bool ServerPassable(int x, int y)
+        {
+            if (!grid.Open(x, y)) return false;
+            accepted++;
+            return true;
+        }
+
+        // All scenarios have a passable goal distinct from the start. The initial
+        // goal check accounts for the start node. Each later hit creates a Node
+        // before the server tests its stamp, including already discovered cells.
+        var baselinePath = new BaselineAdapter(original).Search(grid, Heuristic.Manhattan);
+        Assert.Equal(baselinePath, server.Search(grid, Heuristic.Manhattan, ServerPassable));
+        var cost = grid.Validate(baselinePath);
+        output.WriteLine($"{name} Manhattan original={cost} optimal={optimal} serverNodes={accepted} seed={scenario.Seed}");
         Assert.Equal(baseline, cost);
         Assert.Equal(optimal.HasValue, cost.HasValue);
         if (optimal.HasValue) Assert.True(cost >= optimal);
@@ -60,13 +74,16 @@ public sealed class ScenarioTests(ITestOutputHelper output)
             probes = 0;
             var newPath = candidate.FindPath(1, 1, grid.End.X, grid.End.Y, estimate, Passable,
                 TestContext.Current.CancellationToken);
-            var oldCost = grid.Validate(oldPath?.Select(p => (p.Item1, p.Item2)).ToArray());
+            var oldCells = oldPath?.Select(p => (p.Item1, p.Item2)).ToArray();
+            accepted = 0;
+            Assert.Equal(oldCells, server.Search(grid, estimate, ServerPassable));
+            var oldCost = grid.Validate(oldCells);
             var newCost = grid.Validate(newPath?.Select(p => (p.Item1, p.Item2)).ToArray());
             Assert.Equal(optimal, newCost);
             Assert.Equal(optimal.HasValue, oldCost.HasValue);
             if (optimal.HasValue) Assert.True(oldCost >= optimal);
             string label = estimate == Heuristic.None ? "None" : "Chebyshev";
-            output.WriteLine($"{name} {label} original={oldCost} optimal={newCost} probes={oldProbes}/{probes}");
+            output.WriteLine($"{name} {label} original={oldCost} optimal={newCost} serverNodes={accepted} probes={oldProbes}/{probes}");
         }
     }
 }

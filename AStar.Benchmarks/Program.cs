@@ -7,6 +7,9 @@ using BenchmarkDotNet.Running;
 using ClassLibraryAstar;
 using Perfolizer.Mathematics.OutlierDetection;
 using Perfolizer.Horology;
+using Perpetuum.Services.PathFind;
+using ServerFinder = Perpetuum.PathFinders.AStarFinderReusable;
+using ServerHeuristic = Perpetuum.PathFinders.Heuristic;
 
 if (args is ["--export-maps", var directory])
 {
@@ -37,7 +40,7 @@ public class PathBenchmarks : SearchSetup
 {
     private AStarFinderReusable finder = null!;
 
-    [GlobalSetup]
+    [GlobalSetup(Target = nameof(Original))]
     public void Setup()
     {
         finder = new AStarFinderReusable();
@@ -47,6 +50,8 @@ public class PathBenchmarks : SearchSetup
     [Benchmark(Baseline = true)]
     public Tuple<int, int>[]? Original() =>
         finder.FindPath(1, 1, end, end, Heuristic.Manhattan, passable, CancellationToken.None);
+
+    protected override ServerHeuristic ServerEstimate => ServerHeuristic.Manhattan;
 }
 
 [MemoryDiagnoser]
@@ -55,6 +60,9 @@ public class ComparisonBenchmarks : SearchSetup
 {
     [Params("None", "Chebyshev")]
     public string Estimate { get; set; } = null!;
+
+    protected override ServerHeuristic ServerEstimate =>
+        Estimate == "None" ? ServerHeuristic.None : ServerHeuristic.Chebyshev;
 
     private Heuristic heuristic = null!;
     private AStarFinderReusable original = null!;
@@ -99,11 +107,41 @@ public abstract class SearchSetup
     protected AStarFinderReusable.PathFinderNodePassableHandler passable = null!;
     protected int end;
 
+    private ServerFinder server = null!;
+    private PathFindInfo request = null!;
+    private string[] rows = null!;
+    protected abstract ServerHeuristic ServerEstimate { get; }
+
+    [GlobalSetup(Target = nameof(Server))]
+    public void SetupServer()
+    {
+        server = new ServerFinder();
+        PrepareMap();
+        request = new PathFindInfo(new(1, 1), new(end, end), ServerEstimate, Open, 0);
+        WarmUp(Server);
+    }
+
+    [Benchmark]
+    public System.Drawing.Point[]? Server() => server.FindPathHome(request, CancellationToken.None);
+
+    private bool Open(int x, int y) =>
+        x >= 1 && x <= end && y >= 1 && y <= end && rows[y - 1][x - 1] == '.';
+
+    private void PrepareMap()
+    {
+        rows = Map.Rows();
+        end = Map.Size;
+        passable = Open;
+    }
+
     protected void Prepare(Func<Tuple<int, int>[]?> search)
     {
-        var rows = Map.Rows();
-        end = Map.Size;
-        passable = (x, y) => x >= 1 && x <= end && y >= 1 && y <= end && rows[y - 1][x - 1] == '.';
+        PrepareMap();
+        WarmUp(search);
+    }
+
+    private void WarmUp<T>(Func<T[]?> search)
+    {
         if ((search() is null) != (Map.Terrain == Terrain.Unreachable))
             throw new InvalidOperationException($"Unexpected reachability for {Map}");
 

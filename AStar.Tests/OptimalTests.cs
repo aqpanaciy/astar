@@ -70,10 +70,12 @@ public sealed class OptimalTests(ITestOutputHelper output)
         }
 
         // Exclude one-time type initialization and any later queue growth.
+        _ = new Perpetuum.PathFinders.AStarFinderReusable();
         _ = new AStarFinderReusable();
         _ = new AStarFinderOptimal();
+        var server = Measure(() => new Perpetuum.PathFinders.AStarFinderReusable());
         var original = Measure(() => new AStarFinderReusable());
         var optimal = Measure(() => new AStarFinderOptimal());
-        output.WriteLine($"Constructor bytes: original={original} optimal={optimal} delta={optimal - original}");
+        output.WriteLine($"Constructor bytes: server={server} original={original} optimal={optimal} delta={optimal - original}");
     }
 }

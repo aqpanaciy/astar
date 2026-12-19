@@ -17,6 +17,13 @@ jobs:
       - name: Verify original search and heuristics
         run: |
           git diff --exit-code ee112f7c5151e14c7a3f611d377854d3d8d32acc -- ClassLibraryAstar/AStarFinderReusable.cs ClassLibraryAstar/Heuristic.cs
+      - name: Verify server snapshot against Perpetuum commit 1fe0879
+        run: |
+          cd AStar.Server
+          test "$(git hash-object PathFinders/Heuristic.cs)" = 1759462fc27d7eaf66bf0a459c79cfc5907d86a4
+          test "$(git hash-object Services/PathFind/AStarFinderReusable.cs)" = 594175a05b7349060a6686d40a34d8949b861d6c
+          test "$(git hash-object Services/PathFind/IPathFindInfo.cs)" = 101c52da0afbdd2b048495557a5f562f0bfdc714
+          test "$(git hash-object Services/PathFind/PathFindInfo.cs)" = 32c8acd9484d3b249947afb867dfa5ac4439ec48
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |

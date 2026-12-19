@@ -1,12 +1,15 @@
 # Perpetuum A*
 
-This repository preserves a reusable A* pathfinder adapted from the Perpetuum
-MMORPG server. It includes a console visualizer and a regression suite for
-comparing [AStarFinderOptimal](ClassLibraryAstar/AStarFinderOptimal.cs) with
-the [original baseline](https://github.com/aqpanaciy/astar/tree/ee112f7c5151e14c7a3f611d377854d3d8d32acc).
+This repository compares three reusable pathfinders for the Perpetuum grid.
 
-**The baseline can return a route that costs more than the shortest path.**
-It records a cell's parent when the cell first enters the queue and ignores
+| Benchmark method | Implementation | Result | Supported estimates |
+| --- | --- | --- | --- |
+| Server | [Perpetuum.PathFinders.AStarFinderReusable](AStar.Server/Services/PathFind/AStarFinderReusable.cs) | `Point[]` | None, Chebyshev, Manhattan, Euclidean |
+| Original | [ClassLibraryAstar.AStarFinderReusable](ClassLibraryAstar/AStarFinderReusable.cs) | `Tuple<int, int>[]` | None, Chebyshev, Manhattan, Euclidean |
+| Optimal | [ClassLibraryAstar.AStarFinderOptimal](ClassLibraryAstar/AStarFinderOptimal.cs) | `Tuple<int, int>[]` | None, Chebyshev |
+
+**The server and baseline can return a route that costs more than the shortest path.**
+Both record a cell's parent when the cell first enters the queue and ignore
 cheaper routes discovered later. This can happen even with the heuristic disabled.
 
 `AStarFinderOptimal` updates the parent and cost whenever a cheaper route
@@ -14,6 +17,22 @@ reaches a cell. It queues the improved entry and skips obsolete entries
 when dequeuing. It accepts `Heuristic.None` and `Heuristic.Chebyshev`.
 Other estimates throw `ArgumentException` because the optimality guarantee
 depends on the estimate never exceeding the remaining cost.
+
+## Server snapshot
+
+[AStar.Server](AStar.Server) contains the four unmodified files used by the
+worker's `FindPathHome` search from `src/Perpetuum` in
+[aqpanaciy/perpetuum-opp-server-v2 at 1fe0879](https://github.com/aqpanaciy/perpetuum-opp-server-v2/tree/1fe0879c2d00f5d557de3e31a015c49bcf3331c3/src/Perpetuum).
+The standalone .NET 8 project preserves the namespaces, heuristic functions,
+request types and search code. CI checks the Git blob IDs of all four
+files without fetching the server repository.
+
+The server accepts (0, 0), while the two local implementations reserve it.
+All comparison maps block that cell. Server nodes are reference types
+allocated for each passable neighbor before the visited check. The local
+finders use value types. All three reuse queue capacity between searches.
+The server clears its queue at the start of the next nontrivial search.
+The local finders clear theirs on exit.
 
 ## Build and test
 
@@ -30,7 +49,7 @@ pull requests. It checks the original finder and heuristic source files against
 commit `ee112f7`, builds the solution, runs the tests on Ubuntu, and uploads
 the TRX report as `baseline-results`.
 
-## Find a path
+## Find a path with the local library
 
 Reference [ClassLibraryAstar](ClassLibraryAstar/ClassLibraryAstar.csproj) and
 provide a callback that returns `true` for passable cells.
@@ -71,15 +90,16 @@ if (path is not null)
 
 ## Regression results
 
-[AStar.Tests](AStar.Tests) compares direct calls and calls through a test
-adapter on the same 10,000 random 5 × 5 maps for each heuristic. The generator
+[AStar.Tests](AStar.Tests) checks the server and original baseline for
+identical routes on the same 10,000 random 5 × 5 maps for each heuristic.
+The generator
 uses seed 42, a 65% chance of passability, and open endpoints at (1, 1) and
 (5, 5). An independent Dijkstra search checks reachability and minimum cost.
 
 All four heuristics agree with Dijkstra on reachability. Of the 8,327 maps
 with a route, the following counts have a higher cost than the optimum.
 
-| Heuristic | Routes above minimum cost | Share of reachable maps |
+| Heuristic | Routes above minimum cost per finder (Server and Original) | Share of reachable maps |
 | --- | ---: | ---: |
 | None | 8 | 0.10% |
 | Chebyshev | 379 | 4.55% |
@@ -109,8 +129,8 @@ independent series on the same machine.
 Set-Location AStar.Benchmarks
 dotnet build -c Release
 dotnet run -c Release --no-build -- --export-maps BenchmarkDotNet.Artifacts/maps
-dotnet run -c Release --no-build -- --filter '*' --artifacts BenchmarkDotNet.Artifacts/series1
-dotnet run -c Release --no-build -- --filter '*' --artifacts BenchmarkDotNet.Artifacts/series2
+dotnet run -c Release --no-build -- --filter '*Original*' --artifacts BenchmarkDotNet.Artifacts/series1
+dotnet run -c Release --no-build -- --filter '*Original*' --artifacts BenchmarkDotNet.Artifacts/series2
 ./Compare-Runs.ps1 | Format-Table -AutoSize
 Set-Location ..
 ```
@@ -132,21 +152,35 @@ relative to series 1, and managed bytes allocated per operation. Percentiles
 describe iteration averages, not individual request latencies. The reused
 finder's 16 MiB parent array is allocated during setup.
 
-## Compare the two finders
+## Compare the three finders
 
-From the repository root, run the paired suite in Release mode.
+From the repository root, run the two suites in Release mode.
 
 ```sh
 cd AStar.Benchmarks
-dotnet run -c Release -- --compare --filter '*' --artifacts BenchmarkDotNet.Artifacts/stage3
+dotnet run -c Release -- --compare --filter '*' --artifacts BenchmarkDotNet.Artifacts/server-three
+dotnet run -c Release -- --filter '*' --artifacts BenchmarkDotNet.Artifacts/server-homing
 ```
 
-The suite pairs the two finders on each of the 14 maps, first with
-`Chebyshev` and then with `None`. Each pair uses the same heuristic.
-The original Manhattan suite remains available without `--compare`.
-See `BenchmarkDotNet.Artifacts/stage3/results` for JSON, Markdown, HTML
-and CSV reports. The test log reports constructor allocations separately
-from the per-query allocations measured by BenchmarkDotNet.
+The first command runs all three finders on 14 maps with both Chebyshev and
+None (84 cases). The second runs Server and Original with Manhattan, the
+estimate used by the server's HomingAI (28 cases). Optimal rejects Manhattan.
+The baseline for the reported ratios is Original.
+
+Each measurement covers a single search with a reused finder, including
+construction of the native result. Server requests are created during setup.
+The worker's channel, callbacks, fallback search and actual game-world
+passability checks are outside the benchmark. Each suite writes JSON,
+Markdown, HTML and CSV under its own `results` directory. The test log
+records constructor allocations and counts server node creations separately
+from the timed runs.
+
+After running the tests and both suites on the same revision, execute
+`./Compare-Finders.ps1 | Export-Csv BenchmarkDotNet.Artifacts/finders.csv`
+in PowerShell from `AStar.Benchmarks`. Each row includes the common server
+and baseline cost, reference minimum, server node count, times in microseconds
+and bytes allocated per query. Empty costs indicate unreachable goals.
+Optimal timing and allocation fields are empty for Manhattan.
 
 ## Run the visualizer
 

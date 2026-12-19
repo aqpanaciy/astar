@@ -56,6 +56,7 @@ public sealed class ComparisonTests(ITestOutputHelper output)
         };
         var direct = new AStarFinderReusable();
         var adapter = new BaselineAdapter(new());
+        var server = new ServerAdapter();
         var candidate = heuristic == Heuristic.None || heuristic == Heuristic.Chebyshev
             ? new AStarFinderOptimal() : null;
         var random = new Random(42);
@@ -76,6 +77,7 @@ public sealed class ComparisonTests(ITestOutputHelper output)
                 var converted = adapted.Measure(i, () => adapter.Search(map, heuristic));
                 Cell[]? original = path?.Select(p => (p.Item1, p.Item2)).ToArray();
                 Assert.Equal(original, converted);
+                Assert.Equal(original, server.Search(map, heuristic));
                 var actual = map.Validate(converted);
                 if (candidate is not null)
                     Assert.Equal(optimal, map.OptimalCost(candidate, heuristic));
