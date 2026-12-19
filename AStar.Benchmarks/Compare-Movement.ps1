@@ -1,7 +1,8 @@
 # Pair movement benchmarks with independent cost and reachability checks.
 param(
     [string]$Report = "$PSScriptRoot/BenchmarkDotNet.Artifacts/movement/results/MovementBenchmarks-report-full.json",
-    [string]$Trx = "$PSScriptRoot/../TestResults/baseline.trx"
+    [string]$Trx = "$PSScriptRoot/../TestResults/baseline.trx",
+    [switch]$OriginalAndCompatibilityOnly
 )
 
 Set-StrictMode -Version Latest
@@ -21,6 +22,12 @@ foreach ($hit in [regex]::Matches($tests.DocumentElement.InnerText, $pattern)) {
     $checks.Add("$($hit.Groups[1].Value)/$method", $hit.Groups)
 }
 if ($checks.Count -ne 84) { throw "Expected 84 scenario checks in $Trx" }
+if ($OriginalAndCompatibilityOnly) {
+    foreach ($key in @($checks.Keys)) {
+        if ($key -notmatch '/(Original|Compatibility)$') { $checks.Remove($key) }
+    }
+    if ($checks.Count -ne 28) { throw "Expected 14 pairs in $Trx" }
+}
 
 $data = Get-Content -LiteralPath $Report -Raw | ConvertFrom-Json
 $rows = foreach ($run in $data.Benchmarks) {

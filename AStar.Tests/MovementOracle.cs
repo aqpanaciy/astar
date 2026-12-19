@@ -68,12 +68,14 @@ internal sealed class MovementOracle(Func<int, int, bool> passable, MovementRule
         }
 
         Assert.NotEmpty(result.Path);
-        Assert.Equal(start, result.Path[0].ToValueTuple());
-        Assert.Equal(goal, result.Path[^1].ToValueTuple());
+        Assert.Equal(new GridPoint(start.X, start.Y), result.Path[0]);
+        Assert.Equal(new GridPoint(goal.X, goal.Y), result.Path[^1]);
         int sum = 0;
         for (int i = 1; i < result.Path.Length; i++)
         {
-            var step = Step(result.Path[i - 1].ToValueTuple(), result.Path[i].ToValueTuple());
+            var from = result.Path[i - 1];
+            var to = result.Path[i];
+            var step = Step((from.X, from.Y), (to.X, to.Y));
             Assert.NotNull(step);
             sum += step.Value;
         }

@@ -18,16 +18,19 @@ public enum PathEstimate { Octile, None, Chebyshev }
 
 public enum PathStatus { InvalidInput, Found, NoPath, Cancelled }
 
+/// <summary>One grid coordinate stored inline in a detailed route.</summary>
+public readonly record struct GridPoint(int X, int Y);
+
 /// <summary>Only Found has a path and a cost. A zero-length trip has an empty path and cost zero.</summary>
 public readonly struct PathResult
 {
     public PathStatus Status { get; }
-    public Tuple<int, int>[]? Path { get; }
+    public GridPoint[]? Path { get; }
     public int? Cost { get; }
 
     internal PathResult(PathStatus status) => Status = status;
 
-    internal PathResult(Tuple<int, int>[] path, int cost)
+    internal PathResult(GridPoint[] path, int cost)
     {
         Status = PathStatus.Found;
         Path = path;

@@ -6,7 +6,7 @@ This repository compares three reusable pathfinders for the Perpetuum grid.
 | --- | --- | --- | --- |
 | Server | [Perpetuum.PathFinders.AStarFinderReusable](AStar.Server/Services/PathFind/AStarFinderReusable.cs) | `Point[]` | None, Chebyshev, Manhattan, Euclidean |
 | Original | [ClassLibraryAstar.AStarFinderReusable](ClassLibraryAstar/AStarFinderReusable.cs) | `Tuple<int, int>[]` | None, Chebyshev, Manhattan, Euclidean |
-| Optimal | [ClassLibraryAstar.AStarFinderOptimal](ClassLibraryAstar/AStarFinderOptimal.cs) | `Tuple<int, int>[]` | Octile (default), None, Chebyshev |
+| Optimal | [ClassLibraryAstar.AStarFinderOptimal](ClassLibraryAstar/AStarFinderOptimal.cs) | `GridPoint[]` in detailed results, `Tuple<int, int>[]` from `FindPath` | Octile (default), None, Chebyshev |
 
 **The server and baseline can return a route that costs more than the shortest path.**
 Both record a cell's parent when the cell first enters the queue and ignore
@@ -95,8 +95,9 @@ The existing `FindPath` overloads keep these rules.
   callback fires once per newly discovered cell, excluding the start.
 - Both finders retain a 16 MiB parent array and reuse queue capacity.
   The optimal finder retains an additional 16 MiB array for best costs.
-  The search stamp determines which costs are valid, so resetting the
-  stamp only requires clearing the parent array.
+  A parent entry stores X and Y in 11 bits each and a search stamp in the
+  upper 10 bits. Only costs with the current stamp are valid. After stamp
+  1023 the finder clears the parent array before reusing stamp 1.
 
 ## Choose movement rules and inspect the outcome
 
@@ -112,8 +113,16 @@ var result = finder.FindPathDetailed(
     cancellationToken: CancellationToken.None);
 
 if (result.Status == PathStatus.Found)
+{
     Console.WriteLine($"Cost {result.Cost}"); // 34
+    foreach (var point in result.Path!)
+        Console.WriteLine($"({point.X}, {point.Y})");
+}
 ```
+
+**API change from stage 5.** `PathResult.Path` now has type `GridPoint[]?`.
+Rebuild callers and replace `Item1` and `Item2` with `X` and `Y` for detailed
+results. Both `FindPath` overloads keep their tuple arrays.
 
 | Flag | Effect |
 | --- | --- |
@@ -273,6 +282,29 @@ NoCornerCutting may change reachability and minimum cost. Check the Status
 and Minimum columns before comparing times across movement rules. The
 14 maps use open starts and exclude the origin, so the small-grid tests
 cover the differences at those cells.
+
+### Compare per-query allocations
+
+For a shorter comparison, run the tests above to generate `baseline.trx`,
+then measure Original Manhattan and detailed Optimal Octile with the same
+movement rules on all 14 maps.
+
+```powershell
+Set-Location AStar.Benchmarks
+dotnet run -c Release -- --movement --filter '*Original*' '*Compatibility*' --artifacts BenchmarkDotNet.Artifacts/pair
+./Compare-Movement.ps1 -OriginalAndCompatibilityOnly -Report BenchmarkDotNet.Artifacts/pair/results/MovementBenchmarks-report-full.json | Export-Csv BenchmarkDotNet.Artifacts/pair/comparison.csv
+Set-Location ..
+```
+
+The TRX output records constructor allocations separately. The queue retains
+its capacity between calls and can grow when a search needs more space.
+The benchmark reuses the callback and warms the queue before measurement.
+
+Optimal iterates over neighbors directly. It counts the parent chain once,
+then fills an exact-size array from the goal back to the start. With a warm
+queue and cached delegates, a nonempty detailed path of N points costs
+`24 + 8 * N` managed bytes on .NET 8 x64. An unreachable goal requires no
+result array. Legacy calls also allocate one tuple object per point.
 
 ## Run the visualizer
 

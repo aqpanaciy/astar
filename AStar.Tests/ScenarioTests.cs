@@ -116,7 +116,7 @@ public sealed class ScenarioTests(ITestOutputHelper output)
             if (rules != MovementRules.NoCornerCutting)
             {
                 Assert.Equal(optimal, minimum);
-                Assert.Equal(octile, result.Path);
+                Assert.Equal(octile?.Select(p => new GridPoint(p.Item1, p.Item2)).ToArray(), result.Path);
             }
             output.WriteLine($"Movement {name} {method} cost={result.Cost} minimum={minimum} probes={probes}");
         }
