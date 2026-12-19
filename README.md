@@ -78,6 +78,45 @@ also check route validity, boundaries, cancellation, recovery after callback
 exceptions, and reuse after the search stamp wraps. Timing and allocation
 samples in the TRX report are diagnostic only.
 
+## Reproduce the performance baseline
+
+[AStar.Benchmarks](AStar.Benchmarks) uses BenchmarkDotNet to measure one
+`FindPath` call with the original Manhattan heuristic. It reuses the finder
+and passability delegate. Route construction and periodic stamp resets are
+part of the workload. Map generation, graphics, and diagnostic callbacks
+are outside the measurement. CI builds the project and checks its inputs.
+Run the full suite separately on an idle machine without a debugger.
+
+From the repository root, use PowerShell to export the maps and run two
+independent series on the same machine.
+
+```powershell
+Set-Location AStar.Benchmarks
+dotnet build -c Release
+dotnet run -c Release --no-build -- --export-maps BenchmarkDotNet.Artifacts/maps
+dotnet run -c Release --no-build -- --filter '*' --artifacts BenchmarkDotNet.Artifacts/series1
+dotnet run -c Release --no-build -- --filter '*' --artifacts BenchmarkDotNet.Artifacts/series2
+./Compare-Runs.ps1 | Format-Table -AutoSize
+Set-Location ..
+```
+
+Each series has 14 cases. Short routes run from (1, 1) to (25, 25) and long
+routes from (1, 1) to (201, 201). Cells outside those squares are blocked.
+Both sizes include an empty map, random obstacles at 10%, 30%, and 45%,
+a wall with one gap, a maze with alternating gaps, and an unreachable
+goal behind a solid wall. The [generator](AStar.Benchmarks/Scenario.cs)
+uses seed 42 for random maps except the short 30% and 45% cases, which
+use 43 and 44 to keep both goals reachable. Exported files contain the
+seed, endpoints, and rows of open (`.`) and blocked (`#`) cells.
+
+Each case runs in a fresh process with a 500 ms preheat before calibration,
+four warmup iterations and 15 measured iterations targeting 180 ms each.
+Outliers are retained. The comparison script reads the full JSON reports
+and shows median and P95 in microseconds, the signed change in median
+relative to series 1, and managed bytes allocated per operation. Percentiles
+describe iteration averages, not individual request latencies. The reused
+finder's 16 MiB parent array is allocated during setup.
+
 ## Run the visualizer
 
 ```sh
