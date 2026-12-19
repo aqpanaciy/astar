@@ -66,10 +66,7 @@ public sealed class ComparisonTests(ITestOutputHelper output)
         output.WriteLine($"runtime={Environment.Version} OS={Environment.OSVersion} seed=42 heuristic={name}");
         for (int i = 0; i < Samples.Count; i++)
         {
-            var cells = new char[25];
-            for (int j = 0; j < cells.Length; j++) cells[j] = random.Next(100) < 65 ? '.' : '#';
-            cells[0] = cells[^1] = '.';
-            var map = new Grid(Enumerable.Range(0, 5).Select(y => new string(cells, y * 5, 5)).ToArray());
+            var map = Grid.NextRandom(random);
             try
             {
                 var optimal = map.MinimumCost();

@@ -15,6 +15,15 @@ public sealed class OptimalContractTests : SearchContract
         new AStarFinderOptimal(onNewPoint).FindPath;
 }
 
+public sealed class OctileContractTests : SearchContract
+{
+    protected override Search Create(Action<int, int>? onNewPoint = null)
+    {
+        var finder = new AStarFinderOptimal(onNewPoint);
+        return (x, y, a, b, _, open, token) => finder.FindPath(x, y, a, b, open, token);
+    }
+}
+
 public abstract class SearchContract
 {
     protected delegate Tuple<int, int>[]? Search(int startX, int startY, int endX, int endY,

@@ -26,6 +26,20 @@ public sealed class AStarFinderOptimal
         _onNewPoint = onNewPoint;
     }
 
+    /// <summary>Exact cost on an obstacle-free grid, in the same units as G.</summary>
+    public static int OctileCost(int x, int y, int endX, int endY)
+    {
+        int dx = Math.Abs(x - endX), dy = Math.Abs(y - endY);
+        return Straight * Math.Max(dx, dy) + (Diagonal - Straight) * Math.Min(dx, dy);
+    }
+
+    /// <summary>Finds a minimum-cost path using the octile distance.</summary>
+    public Tuple<int, int>[]? FindPath(int startX, int startY, int endX, int endY,
+        AStarFinderReusable.PathFinderNodePassableHandler passableHandler, CancellationToken cancellationToken)
+        => Search(startX, startY, endX, endY, Estimate.Octile, passableHandler, cancellationToken);
+
+    private enum Estimate { None, Chebyshev, Octile }
+
     /// <summary>
     /// Returns both endpoints in traversal order, an empty array for a passable
     /// start equal to the goal, or null for invalid, unreachable or cancelled searches.
@@ -38,6 +52,14 @@ public sealed class AStarFinderOptimal
         if (heuristic != Heuristic.None && heuristic != Heuristic.Chebyshev)
             throw new ArgumentException("Expected Heuristic.None or Heuristic.Chebyshev.", nameof(heuristic));
 
+        return Search(startX, startY, endX, endY,
+            heuristic == Heuristic.None ? Estimate.None : Estimate.Chebyshev, passableHandler, cancellationToken);
+    }
+
+    private Tuple<int, int>[]? Search(int startX, int startY, int endX, int endY,
+        Estimate estimate, AStarFinderReusable.PathFinderNodePassableHandler passableHandler,
+        CancellationToken cancellationToken)
+    {
         if (!Valid(startX, startY) || !Valid(endX, endY) || !passableHandler(endX, endY))
             return null;
         if (startX == endX && startY == endY)
@@ -77,7 +99,13 @@ public sealed class AStarFinderOptimal
                     if (!seen)
                         _onNewPoint?.Invoke(next.X, next.Y);
 
-                    int h = heuristic.Calculate(next.X, next.Y, endX, endY) * Straight;
+                    int h = estimate switch
+                    {
+                        Estimate.Octile => OctileCost(next.X, next.Y, endX, endY),
+                        Estimate.Chebyshev => Straight * Heuristic.Chebyshev.Calculate(next.X, next.Y, endX, endY),
+                        Estimate.None => 0,
+                        _ => throw new ArgumentOutOfRangeException(nameof(estimate))
+                    };
                     _open.Enqueue(next, next.G + h);
                 }
             }

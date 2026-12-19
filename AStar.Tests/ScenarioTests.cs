@@ -38,52 +38,66 @@ public sealed class ScenarioTests(ITestOutputHelper output)
 
         var original = new AStarFinderReusable();
         var server = new ServerAdapter();
-        int accepted = 0;
-        bool ServerPassable(int x, int y)
+        var candidate = new AStarFinderOptimal();
+        int probes = 0, accepted = 0;
+        bool Passable(int x, int y)
         {
+            probes++;
             if (!grid.Open(x, y)) return false;
             accepted++;
             return true;
         }
 
-        // All scenarios have a passable goal distinct from the start. The initial
-        // goal check accounts for the start node. Each later hit creates a Node
-        // before the server tests its stamp, including already discovered cells.
-        var baselinePath = new BaselineAdapter(original).Search(grid, Heuristic.Manhattan);
-        Assert.Equal(baselinePath, server.Search(grid, Heuristic.Manhattan, ServerPassable));
-        var cost = grid.Validate(baselinePath);
-        output.WriteLine($"{name} Manhattan original={cost} optimal={optimal} serverNodes={accepted} seed={scenario.Seed}");
-        Assert.Equal(baseline, cost);
-        Assert.Equal(optimal.HasValue, cost.HasValue);
-        if (optimal.HasValue) Assert.True(cost >= optimal);
-
-        var candidate = new AStarFinderOptimal();
-        int probes = 0;
-        bool Passable(int x, int y)
+        // Every expanded cell on these maps has eight in-bounds neighbors.
+        // Exclude the initial goal check. Only the local start skips (0, 0).
+        void Record(string method, int? cost, bool isServer = false)
         {
-            probes++;
-            return grid.Open(x, y);
+            int neighborChecks = probes - 1 + (isServer ? 0 : 1);
+            Assert.Equal(0, neighborChecks % 8);
+            int expanded = neighborChecks / 8;
+            Assert.Equal(optimal.HasValue, cost.HasValue);
+            if (optimal.HasValue) Assert.True(cost >= optimal);
+            if (method.StartsWith("Optimal", StringComparison.Ordinal))
+                Assert.Equal(optimal, cost);
+            if (method == "OptimalOctile" && scenario.Terrain == Terrain.Empty)
+                Assert.Equal(scenario.Size - 1, expanded);
+            output.WriteLine($"Search {name} {method} cost={cost} minimum={optimal} expanded={expanded}");
         }
 
-        foreach (var estimate in new[] { Heuristic.None, Heuristic.Chebyshev })
+        var token = TestContext.Current.CancellationToken;
+        foreach (var (label, estimate) in new[]
+        {
+            ("Manhattan", Heuristic.Manhattan), ("Euclidean", Heuristic.Euclidean),
+            ("None", Heuristic.None), ("Chebyshev", Heuristic.Chebyshev)
+        })
         {
             probes = 0;
-            var oldPath = original.FindPath(1, 1, grid.End.X, grid.End.Y, estimate, Passable,
-                TestContext.Current.CancellationToken);
-            int oldProbes = probes;
-            probes = 0;
-            var newPath = candidate.FindPath(1, 1, grid.End.X, grid.End.Y, estimate, Passable,
-                TestContext.Current.CancellationToken);
+            var oldPath = original.FindPath(1, 1, grid.End.X, grid.End.Y, estimate, Passable, token);
             var oldCells = oldPath?.Select(p => (p.Item1, p.Item2)).ToArray();
-            accepted = 0;
-            Assert.Equal(oldCells, server.Search(grid, estimate, ServerPassable));
-            var oldCost = grid.Validate(oldCells);
-            var newCost = grid.Validate(newPath?.Select(p => (p.Item1, p.Item2)).ToArray());
-            Assert.Equal(optimal, newCost);
-            Assert.Equal(optimal.HasValue, oldCost.HasValue);
-            if (optimal.HasValue) Assert.True(oldCost >= optimal);
-            string label = estimate == Heuristic.None ? "None" : "Chebyshev";
-            output.WriteLine($"{name} {label} original={oldCost} optimal={newCost} serverNodes={accepted} probes={oldProbes}/{probes}");
+            int? oldCost = grid.Validate(oldCells);
+            Record("Original" + label, oldCost);
+
+            // The positive goal check accounts for the start node. Each later
+            // passable neighbor creates a server Node before the stamp check.
+            accepted = probes = 0;
+            Assert.Equal(oldCells, server.Search(grid, estimate, Passable));
+            int serverNodes = accepted;
+            if (estimate == Heuristic.Manhattan)
+            {
+                Assert.Equal(baseline, oldCost);
+                Record("Server", oldCost, isServer: true);
+            }
+            if (estimate == Heuristic.None || estimate == Heuristic.Chebyshev)
+            {
+                probes = 0;
+                var path = candidate.FindPath(1, 1, grid.End.X, grid.End.Y, estimate, Passable, token);
+                Record("Optimal" + label, grid.Validate(path?.Select(p => (p.Item1, p.Item2)).ToArray()));
+            }
+            output.WriteLine($"{name} {label} original={oldCost} optimal={optimal} serverNodes={serverNodes} seed={scenario.Seed}");
         }
+
+        probes = 0;
+        var octile = candidate.FindPath(1, 1, grid.End.X, grid.End.Y, Passable, token);
+        Record("OptimalOctile", grid.Validate(octile?.Select(p => (p.Item1, p.Item2)).ToArray()));
     }
 }

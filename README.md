@@ -6,7 +6,7 @@ This repository compares three reusable pathfinders for the Perpetuum grid.
 | --- | --- | --- | --- |
 | Server | [Perpetuum.PathFinders.AStarFinderReusable](AStar.Server/Services/PathFind/AStarFinderReusable.cs) | `Point[]` | None, Chebyshev, Manhattan, Euclidean |
 | Original | [ClassLibraryAstar.AStarFinderReusable](ClassLibraryAstar/AStarFinderReusable.cs) | `Tuple<int, int>[]` | None, Chebyshev, Manhattan, Euclidean |
-| Optimal | [ClassLibraryAstar.AStarFinderOptimal](ClassLibraryAstar/AStarFinderOptimal.cs) | `Tuple<int, int>[]` | None, Chebyshev |
+| Optimal | [ClassLibraryAstar.AStarFinderOptimal](ClassLibraryAstar/AStarFinderOptimal.cs) | `Tuple<int, int>[]` | Octile (default), None, Chebyshev |
 
 **The server and baseline can return a route that costs more than the shortest path.**
 Both record a cell's parent when the cell first enters the queue and ignore
@@ -14,9 +14,15 @@ cheaper routes discovered later. This can happen even with the heuristic disable
 
 `AStarFinderOptimal` updates the parent and cost whenever a cheaper route
 reaches a cell. It queues the improved entry and skips obsolete entries
-when dequeuing. It accepts `Heuristic.None` and `Heuristic.Chebyshev`.
-Other estimates throw `ArgumentException` because the optimality guarantee
-depends on the estimate never exceeding the remaining cost.
+when dequeuing. Omit the heuristic argument to use octile distance.
+The existing overload still accepts `Heuristic.None` and `Heuristic.Chebyshev`
+and rejects other heuristic objects with `ArgumentException`.
+
+For absolute coordinate differences dx and dy, `AStarFinderOptimal.OctileCost`
+returns `10 * max(dx, dy) + 4 * min(dx, dy)`. The shortest unobstructed
+route takes as many diagonal steps as possible at cost 14, then straight
+steps at cost 10. Obstacles can only increase the cost. The estimate uses
+the same units as G and enters the priority directly, without rescaling.
 
 ## Server snapshot
 
@@ -61,7 +67,7 @@ using ClassLibraryAstar;
 
 var finder = new AStarFinderOptimal();
 var path = finder.FindPath(
-    1, 1, 5, 5, Heuristic.Chebyshev,
+    1, 1, 5, 5,
     (x, y) => x >= 1 && x <= 5 && y >= 1 && y <= 5 && (x, y) != (3, 3),
     CancellationToken.None);
 
@@ -107,7 +113,7 @@ with a route, the following counts have a higher cost than the optimum.
 | Manhattan | 668 | 8.02% |
 
 These counts describe the preserved implementation on this dataset.
-`AStarFinderOptimal` matches Dijkstra on all 10,000 maps for both supported
+`AStarFinderOptimal` matches Dijkstra on all 10,000 maps for all three supported
 heuristics, including all 1,673 unreachable goals. The tests
 also check route validity, boundaries, cancellation, recovery after callback
 exceptions, and reuse after the search stamp wraps. Timing and allocation
@@ -181,6 +187,25 @@ in PowerShell from `AStar.Benchmarks`. Each row includes the common server
 and baseline cost, reference minimum, server node count, times in microseconds
 and bytes allocated per query. Empty costs indicate unreachable goals.
 Optimal timing and allocation fields are empty for Manhattan.
+
+## Compare Octile with the other estimates
+
+After running the tests above, use PowerShell from the repository root.
+
+```powershell
+Set-Location AStar.Benchmarks
+dotnet run -c Release -- --octile --filter '*' --artifacts BenchmarkDotNet.Artifacts/stage4
+./Compare-Octile.ps1 | Export-Csv BenchmarkDotNet.Artifacts/stage4/comparison.csv
+Set-Location ..
+```
+
+The suite measures eight methods on each of 14 maps. It includes all four
+Original estimates, all three Optimal estimates, and Server with Manhattan.
+BenchmarkDotNet uses OptimalOctile as the reference for ratios. The script
+joins the full JSON report with test diagnostics for the same revision.
+An expansion means the search enumerated a cell's neighbors. The count
+excludes the goal and stale queue entries. Unreachable goals have blank
+cost fields. Excess cost is the route cost minus the reference minimum.
 
 ## Run the visualizer
 

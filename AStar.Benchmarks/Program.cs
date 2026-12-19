@@ -23,15 +23,19 @@ if (args is ["--export-maps", var directory])
     return 0;
 }
 
-bool compare = args is ["--compare", ..];
+var suite = args switch
+{
+    ["--compare", ..] => typeof(ComparisonBenchmarks),
+    ["--octile", ..] => typeof(OctileBenchmarks),
+    _ => typeof(PathBenchmarks)
+};
 var config = ManualConfig.Create(DefaultConfig.Instance)
     .AddColumn(StatisticColumn.Median, StatisticColumn.P95)
-    .AddJob(Job.Default.WithId(compare ? "Comparison" : "Baseline").WithLaunchCount(1)
+    .AddJob(Job.Default.WithId(suite.Name).WithLaunchCount(1)
         .WithWarmupCount(4).WithIterationCount(15)
         .WithIterationTime(TimeInterval.FromMilliseconds(180))
         .WithOutlierMode(OutlierMode.DontRemove));
-var suite = compare ? typeof(ComparisonBenchmarks) : typeof(PathBenchmarks);
-var summaries = BenchmarkSwitcher.FromTypes([suite]).Run(compare ? args[1..] : args, config);
+var summaries = BenchmarkSwitcher.FromTypes([suite]).Run(suite == typeof(PathBenchmarks) ? args : args[1..], config);
 return summaries.Any(s => s.HasCriticalValidationErrors || s.Reports.Any(r => !r.Success)) ? 1 : 0;
 
 [MemoryDiagnoser]

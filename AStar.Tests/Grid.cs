@@ -13,6 +13,14 @@ internal sealed class Grid(params string[] rows)
 
     public override string ToString() => string.Join("/", rows);
 
+    public static Grid NextRandom(Random random)
+    {
+        var cells = new char[25];
+        for (int j = 0; j < cells.Length; j++) cells[j] = random.Next(100) < 65 ? '.' : '#';
+        cells[0] = cells[^1] = '.';
+        return new Grid(Enumerable.Range(0, 5).Select(y => new string(cells, y * 5, 5)).ToArray());
+    }
+
     public int? OptimalCost(AStarFinderOptimal finder, Heuristic heuristic)
     {
         var path = finder.FindPath(1, 1, End.X, End.Y, heuristic, Open, TestContext.Current.CancellationToken);
