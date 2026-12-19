@@ -36,10 +36,37 @@ public sealed class ScenarioTests(ITestOutputHelper output)
         if (scenario.Size == 25)
             Assert.Equal(optimal, grid.MinimumCost());
 
-        var cost = grid.Validate(new BaselineAdapter(new()).Search(grid, Heuristic.Manhattan));
+        var original = new AStarFinderReusable();
+        var cost = grid.Validate(new BaselineAdapter(original).Search(grid, Heuristic.Manhattan));
         output.WriteLine($"{name} seed={scenario.Seed} optimal={optimal} baseline={cost}");
         Assert.Equal(baseline, cost);
         Assert.Equal(optimal.HasValue, cost.HasValue);
         if (optimal.HasValue) Assert.True(cost >= optimal);
+
+        var candidate = new AStarFinderOptimal();
+        int probes = 0;
+        bool Passable(int x, int y)
+        {
+            probes++;
+            return grid.Open(x, y);
+        }
+
+        foreach (var estimate in new[] { Heuristic.None, Heuristic.Chebyshev })
+        {
+            probes = 0;
+            var oldPath = original.FindPath(1, 1, grid.End.X, grid.End.Y, estimate, Passable,
+                TestContext.Current.CancellationToken);
+            int oldProbes = probes;
+            probes = 0;
+            var newPath = candidate.FindPath(1, 1, grid.End.X, grid.End.Y, estimate, Passable,
+                TestContext.Current.CancellationToken);
+            var oldCost = grid.Validate(oldPath?.Select(p => (p.Item1, p.Item2)).ToArray());
+            var newCost = grid.Validate(newPath?.Select(p => (p.Item1, p.Item2)).ToArray());
+            Assert.Equal(optimal, newCost);
+            Assert.Equal(optimal.HasValue, oldCost.HasValue);
+            if (optimal.HasValue) Assert.True(oldCost >= optimal);
+            string label = estimate == Heuristic.None ? "None" : "Chebyshev";
+            output.WriteLine($"{name} {label} original={oldCost} optimal={newCost} probes={oldProbes}/{probes}");
+        }
     }
 }

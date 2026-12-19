@@ -13,6 +13,12 @@ internal sealed class Grid(params string[] rows)
 
     public override string ToString() => string.Join("/", rows);
 
+    public int? OptimalCost(AStarFinderOptimal finder, Heuristic heuristic)
+    {
+        var path = finder.FindPath(1, 1, End.X, End.Y, heuristic, Open, TestContext.Current.CancellationToken);
+        return Validate(path?.Select(p => (p.Item1, p.Item2)).ToArray());
+    }
+
     // Independent Dijkstra oracle. Scan all cells instead of sharing the production queue.
     public int? MinimumCost()
     {

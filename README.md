@@ -2,11 +2,18 @@
 
 This repository preserves a reusable A* pathfinder adapted from the Perpetuum
 MMORPG server. It includes a console visualizer and a regression suite for
-comparing future implementations with the [original baseline](https://github.com/aqpanaciy/astar/tree/ee112f7c5151e14c7a3f611d377854d3d8d32acc).
+comparing [AStarFinderOptimal](ClassLibraryAstar/AStarFinderOptimal.cs) with
+the [original baseline](https://github.com/aqpanaciy/astar/tree/ee112f7c5151e14c7a3f611d377854d3d8d32acc).
 
 **The baseline can return a route that costs more than the shortest path.**
 It records a cell's parent when the cell first enters the queue and ignores
 cheaper routes discovered later. This can happen even with the heuristic disabled.
+
+`AStarFinderOptimal` updates the parent and cost whenever a cheaper route
+reaches a cell. It queues the improved entry and skips obsolete entries
+when dequeuing. It accepts `Heuristic.None` and `Heuristic.Chebyshev`.
+Other estimates throw `ArgumentException` because the optimality guarantee
+depends on the estimate never exceeding the remaining cost.
 
 ## Build and test
 
@@ -33,7 +40,7 @@ using System;
 using System.Threading;
 using ClassLibraryAstar;
 
-var finder = new AStarFinderReusable();
+var finder = new AStarFinderOptimal();
 var path = finder.FindPath(
     1, 1, 5, 5, Heuristic.Chebyshev,
     (x, y) => x >= 1 && x <= 5 && y >= 1 && y <= 5 && (x, y) != (3, 3),
@@ -55,6 +62,12 @@ if (path is not null)
   during the search return `null`.
 - Reuse a finder for sequential searches. Concurrent searches need separate
   instances because the queue and parent array are mutable.
+- Keep passability stable throughout each search. The optional discovery
+  callback fires once per newly discovered cell, excluding the start.
+- Both finders retain a 16 MiB parent array and reuse queue capacity.
+  The optimal finder retains an additional 16 MiB array for best costs.
+  The search stamp determines which costs are valid, so resetting the
+  stamp only requires clearing the parent array.
 
 ## Regression results
 
@@ -73,7 +86,9 @@ with a route, the following counts have a higher cost than the optimum.
 | Euclidean | 475 | 5.70% |
 | Manhattan | 668 | 8.02% |
 
-These counts describe the preserved implementation on this dataset. The tests
+These counts describe the preserved implementation on this dataset.
+`AStarFinderOptimal` matches Dijkstra on all 10,000 maps for both supported
+heuristics, including all 1,673 unreachable goals. The tests
 also check route validity, boundaries, cancellation, recovery after callback
 exceptions, and reuse after the search stamp wraps. Timing and allocation
 samples in the TRX report are diagnostic only.
@@ -116,6 +131,22 @@ and shows median and P95 in microseconds, the signed change in median
 relative to series 1, and managed bytes allocated per operation. Percentiles
 describe iteration averages, not individual request latencies. The reused
 finder's 16 MiB parent array is allocated during setup.
+
+## Compare the two finders
+
+From the repository root, run the paired suite in Release mode.
+
+```sh
+cd AStar.Benchmarks
+dotnet run -c Release -- --compare --filter '*' --artifacts BenchmarkDotNet.Artifacts/stage3
+```
+
+The suite pairs the two finders on each of the 14 maps, first with
+`Chebyshev` and then with `None`. Each pair uses the same heuristic.
+The original Manhattan suite remains available without `--compare`.
+See `BenchmarkDotNet.Artifacts/stage3/results` for JSON, Markdown, HTML
+and CSV reports. The test log reports constructor allocations separately
+from the per-query allocations measured by BenchmarkDotNet.
 
 ## Run the visualizer
 
