@@ -28,6 +28,7 @@ var suite = args switch
     ["--compare", ..] => typeof(ComparisonBenchmarks),
     ["--octile", ..] => typeof(OctileBenchmarks),
     ["--movement", ..] => typeof(MovementBenchmarks),
+    ["--terrain", ..] => typeof(TerrainBenchmarks),
     _ => typeof(PathBenchmarks)
 };
 var config = ManualConfig.Create(DefaultConfig.Instance)

@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="BenchmarkDotNet" Version="0.15.8" />
+    <Compile Include="../Console/TerrainMap.cs" Link="TerrainMap.cs" />
     <ProjectReference Include="../ClassLibraryAstar/ClassLibraryAstar.csproj" />
     <ProjectReference Include="../AStar.Server/AStar.Server.csproj" />
   </ItemGroup>

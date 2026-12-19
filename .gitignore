@@ -401,3 +401,10 @@ FodyWeavers.xsd
 *.sln.iml
 
 **/.easyTdd/**
+
+# Local terrain and visualizer output
+LocalMaps/
+*.mask
+blocks.*.bin
+altitude.*.bin
+output.png

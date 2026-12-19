@@ -309,12 +309,70 @@ result array. Legacy calls also allocate one tuple object per point.
 ## Run the visualizer
 
 ```sh
-dotnet run --project Console/Console.csproj -c Release
+dotnet run --project Console -c Release -- --seed 42 --repeat 20 --png output.png
+dotnet run --project Console -c Release -- --algorithm original --heuristic manhattan --seed 42 --png original.png
+dotnet run --project Console -c Release -- --help
 ```
 
-The demo runs 10,000 Manhattan searches on one randomly generated map and
-overwrites `output.png` in the working directory. Green cells are passable,
-yellow cells are blocked, blue cells were discovered during the first search,
-and red marks the returned route.
+The default is Optimal with Octile on a generated 2048 × 2048 grid, from
+(100,100) to (300,300), with five timed calls. The generator opens both
+endpoints. Use the same seed and endpoints to repeat a comparison.
+Original supports Manhattan (default), Euclidean, Chebyshev and None.
+Optimal supports Octile, Chebyshev and None. Use lowercase option values.
+Both use compatibility movement, including diagonal corner cutting and
+the reserved origin. Coordinates are zero-based, with X increasing right
+and Y increasing down. Each cell maps to one pixel in the output PNG.
+
+| Color | Meaning |
+| --- | --- |
+| Green | Open terrain |
+| Yellow | Blocked terrain |
+| Blue | Discovered during the diagnostic search, excluding the start |
+| Red | Returned path, including both endpoints of a nonempty route |
+
+The demo overwrites the selected PNG. It prints the mask SHA-256, status,
+point count, cost, discovered cells, median, P95 and managed bytes per call.
+Timing excludes loading, diagnostics, rendering and one warmup call.
+Use BenchmarkDotNet for performance comparisons.
 
 ![Example path across a generated Perpetuum grid](untitle.png)
+
+## Local Perpetuum terrain
+
+Use one source per run. A raw `--mask` is exactly 4,194,304 bytes with
+one byte per cell at `y * 2048 + x` (0 blocked, 1 open). Alternatively,
+`--layers` and `--map` read `blocks.NNNN.bin` and `altitude.NNNN.bin`
+as row-major little-endian 16-bit values. The static mask requires zero
+block flags in the low byte and a slope below 16. Heights are shifted
+right five bits before applying the server slope formula with clamped
+edges. This approximates default terrain passability. It excludes live
+updates, unit-specific rules and the optional server Passable layer.
+Local endpoints remain unchanged even when blocked.
+
+```powershell
+dotnet run --project Console -c Release -- --mask LocalMaps/zone.mask --start 973,298 --end 988,281
+$env:ASTAR_LAYERS = (Resolve-Path ../perpetuum-opp-data/Layers).Path
+dotnet run --project Console -c Release -- --layers "$env:ASTAR_LAYERS" --map 0022 --start 1363,363 --end 1554,389 --repeat 15 --png output.png
+Set-Location AStar.Benchmarks
+dotnet run -c Release -- --terrain --filter '*' --artifacts BenchmarkDotNet.Artifacts/terrain
+Set-Location ..
+```
+
+The local suite compares Original Manhattan and detailed Optimal Octile.
+[TerrainBenchmarks.cs](AStar.Benchmarks/TerrainBenchmarks.cs) pins the two
+mask fingerprints and checks reachability and independent Dijkstra costs
+before timing. Each unreachable case starts in an isolated component and
+targets an open cell. NPC cases are representative short trips.
+
+| Map | Case | Start | Goal | Minimum cost |
+| --- | --- | --- | --- | ---: |
+| 0000 | NPC | 973,298 | 988,281 | 256 |
+| 0000 | Detour | 973,298 | 1163,297 | 2460 |
+| 0000 | Unreachable | 767,1073 | 973,298 | — |
+| 0022 | NPC | 1363,363 | 1384,384 | 320 |
+| 0022 | Detour | 1363,363 | 1554,389 | 2166 |
+| 0022 | Unreachable | 645,968 | 1363,363 | — |
+
+Keep local layers, masks and rendered maps outside Git or under the ignored
+`LocalMaps/` directory. CI uses synthetic layers and PNG round-trip tests
+and does not require the Perpetuum data directory.
