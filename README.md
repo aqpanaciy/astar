@@ -495,3 +495,34 @@ targets an open cell. NPC cases are representative short trips.
 Keep local layers, masks and rendered maps outside Git or under the ignored
 `LocalMaps/` directory. CI uses synthetic layers and PNG round-trip tests
 and does not require the Perpetuum data directory.
+
+## Paired replay of server captures
+
+Run the offline comparison on a completed PathFindService capture directory.
+Keep the CSV files, frequency and matching masks together outside Git.
+Choose a new output file for every run.
+
+```sh
+dotnet run -c Release --project AStar.Replay -- /data/run /data/results.csv
+```
+
+The runner reads completed Manhattan Home requests in file order. It runs the
+frozen server finder and Optimal with Octile and AllowOrigin on the same
+profile and revision. It alternates execution order, warms both once, and
+reports primary route costs, elapsed microseconds and current-thread managed
+allocations. An empty cost means no route. Original expanded counts come from
+the recording. Fallback routes are deliberately excluded from primary costs.
+This sequential diagnostic does not simulate arrival timing, worker queues,
+callbacks or live GC pressure. Use BenchmarkDotNet for repeatable timing.
+
+An independent eight-neighbor flood fill labels connected cells. It allows
+leaving a blocked start, including diagonally. Each retained index costs
+16 MiB plus a 4 MiB mask. Up to eight are cached. Build time is reported
+separately. Both searches always run even when the index predicts failure.
+
+Inspect missingMask and excluded before interpreting results. Missing and
+unstable revisions are skipped. The runner exits unsuccessfully on zero pairs,
+reachability disagreement, higher Optimal cost or capture reachability drift.
+For controlled fixtures with a custom predicate (profile 0 only), append
+`<zone> <path-to-original.mask>` to supply the exact mask used in that fixture.
+Avoid inferring a live map from coordinates alone.

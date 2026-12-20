@@ -14,6 +14,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.0.0" PrivateAssets="all" />
     <ProjectReference Include="../ClassLibraryAstar/ClassLibraryAstar.csproj" />
     <ProjectReference Include="../AStar.Server/AStar.Server.csproj" />
+    <ProjectReference Include="../AStar.Replay/AStar.Replay.csproj" />
     <ProjectReference Include="../Console/Console.csproj" />
   </ItemGroup>
 </Project>
